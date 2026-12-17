@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.0
+
+- Editor: Copy text (OCR) tool (`O`) — drag a selection rectangle over any text (or click *Copy all text*) to recognize and copy it to the clipboard using Windows' built-in OCR engine, with an optional language selector when multiple Windows OCR languages are installed
+
 ## 0.4.1
 
 - Editor: drag a clip from the film strip into Explorer or onto the desktop to save it there

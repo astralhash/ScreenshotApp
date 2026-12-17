@@ -157,7 +157,12 @@
                 </ToggleButton>
                 <ToggleButton Tag="Crop" Style="{StaticResource ToolToggle}" Click="Tool_Click" ToolTipService.ToolTip="Crop (C)">
                     <FontIcon Glyph="&#xE7A8;" Style="{StaticResource ToolIcon}" />
-                </ToggleButton>                <Rectangle Width="1" Margin="8,6" Fill="{ThemeResource DividerStrokeColorDefaultBrush}" />
+                </ToggleButton>
+                <ToggleButton Tag="Ocr" Style="{StaticResource ToolToggle}" Click="Tool_Click" ToolTipService.ToolTip="Copy text (OCR) (O)">
+                    <PathIcon Width="16" Height="16" HorizontalAlignment="Center"
+                              Data="M1,1 L5,1 L5,2.3 L2.3,2.3 L2.3,5 L1,5 Z M11,1 L15,1 L15,5 L13.7,5 L13.7,2.3 L11,2.3 Z M1,11 L2.3,11 L2.3,13.7 L5,13.7 L5,15 L1,15 Z M15,11 L15,15 L11,15 L11,13.7 L13.7,13.7 L13.7,11 Z M4,5 L12,5 L12,6.3 L4,6.3 Z M4,7.4 L12,7.4 L12,8.7 L4,8.7 Z M4,9.8 L9.5,9.8 L9.5,11.1 L4,11.1 Z" />
+                </ToggleButton>
+                <Rectangle Width="1" Margin="8,6" Fill="{ThemeResource DividerStrokeColorDefaultBrush}" />
                 <Button Style="{StaticResource ToolButton}" Command="{x:Bind ViewModel.UndoCommand}" ToolTipService.ToolTip="Undo (Ctrl+Z)">
                     <FontIcon Glyph="&#xE7A7;" Style="{StaticResource ToolIcon}" />
                     <Button.KeyboardAccelerators>
@@ -230,6 +235,19 @@
                 <Button Content="Cancel" AllowFocusOnInteraction="False"
                         Command="{x:Bind ViewModel.CancelCropCommand}" ToolTipService.ToolTip="Cancel (Esc)" />
                 <TextBlock Text="Drag the handles, or drag on the image to pick a new area" VerticalAlignment="Center"
+                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+            </StackPanel>
+            <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center"
+                        Visibility="{x:Bind ViewModel.IsOcrTool, Mode=OneWay}">
+                <Button Content="Copy all text" AllowFocusOnInteraction="False"
+                        Command="{x:Bind ViewModel.CopyAllTextCommand}" ToolTipService.ToolTip="Recognize and copy text from the whole image" />
+                <ComboBox ItemsSource="{x:Bind ViewModel.OcrLanguages}"
+                          SelectedItem="{x:Bind ViewModel.SelectedOcrLanguage, Mode=TwoWay}"
+                          DisplayMemberPath="DisplayName"
+                          MinWidth="140" AllowFocusOnInteraction="False"
+                          Visibility="{x:Bind ViewModel.ShowOcrLanguage, Mode=OneWay}"
+                          ToolTipService.ToolTip="OCR language" />
+                <TextBlock Text="Drag a rectangle around text to copy it to the clipboard" VerticalAlignment="Center"
                            Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
             </StackPanel>
         </StackPanel>

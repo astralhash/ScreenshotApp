@@ -5,7 +5,7 @@ using Color = Windows.UI.Color;
 
 namespace ScreenshotApp.Editor;
 
-internal enum ToolKind { Select, Arrow, Rectangle, Line, Pen, Highlighter, Text, Step, Blur, Crop }
+internal enum ToolKind { Select, Arrow, Rectangle, Line, Pen, Highlighter, Text, Step, Blur, Crop, Ocr }
 
 /// <summary>
 /// Tool, selection and drag logic in image-pixel coordinates. The window translates pointer input into
@@ -13,7 +13,7 @@ internal enum ToolKind { Select, Arrow, Rectangle, Line, Pen, Highlighter, Text,
 /// </summary>
 internal sealed class EditorInteraction
 {
-    private enum Mode { None, Create, Move, Resize, CropNew, CropResize }
+    private enum Mode { None, Create, Move, Resize, CropNew, CropResize, OcrSelect }
 
     private const float HandleRadiusDip = 8, HitToleranceDip = 6, MinShapeSize = 3, MinCropSize = 8;
 
@@ -37,7 +37,9 @@ internal sealed class EditorInteraction
             _tool = value;
             _mode = Mode.None;
             Preview = null;
+            OcrSelection = null;
             if (value == ToolKind.Crop) BeginCrop(); else PendingCrop = null;
+            if (value == ToolKind.Ocr) SetSelected(null);
             Changed?.Invoke();
         }
     }
@@ -57,6 +59,9 @@ internal sealed class EditorInteraction
     /// <summary>The crop being adjusted while the Crop tool is active (image pixels).</summary>
     public RectangleF? PendingCrop { get; private set; }
 
+    /// <summary>The selection rectangle being dragged with the OCR tool (image pixels).</summary>
+    public RectangleF? OcrSelection { get; private set; }
+
     /// <summary>A text annotation currently being edited in place; the canvas must not draw it.</summary>
     public Guid? EditingId { get; set; }
 
@@ -65,6 +70,9 @@ internal sealed class EditorInteraction
 
     /// <summary>Asks the window to show an in-place editor. The bool says whether the text is new.</summary>
     public event Action<TextAnnotation, bool>? TextEditRequested;
+
+    /// <summary>Raised when the user finishes dragging an OCR selection rectangle (whole image pixels).</summary>
+    public event Action<RectangleF>? OcrRequested;
 
     public EditorDocument? Doc
     {
@@ -76,6 +84,7 @@ internal sealed class EditorInteraction
             Preview = null;
             EditingId = null;
             PendingCrop = null;
+            OcrSelection = null;
             if (_tool == ToolKind.Crop) BeginCrop();
             SetSelected(null);
             Changed?.Invoke();
@@ -113,6 +122,16 @@ internal sealed class EditorInteraction
         if (Tool == ToolKind.Crop)
         {
             CropPointerDown(p);
+            return;
+        }
+
+        if (Tool == ToolKind.Ocr)
+        {
+            SetSelected(null);
+            _mode = Mode.OcrSelect;
+            _start = ClampToView(p);
+            OcrSelection = new RectangleF(_start.X, _start.Y, 0, 0);
+            Changed?.Invoke();
             return;
         }
 
@@ -189,6 +208,9 @@ internal sealed class EditorInteraction
             case Mode.CropResize when PendingCrop is { } crop:
                 PendingCrop = HandleGeometry.Apply(crop, _handle, ClampToImage(p), MinCropSize);
                 break;
+            case Mode.OcrSelect:
+                OcrSelection = Normalize(_start, ClampToView(p));
+                break;
             default:
                 return;
         }
@@ -225,6 +247,24 @@ internal sealed class EditorInteraction
         {
             PendingCrop = _cropBeforeDrag; // a click without a drag keeps the previous crop box
         }
+        else if (mode == Mode.OcrSelect)
+        {
+            var rect = OcrSelection;
+            OcrSelection = null;
+            Changed?.Invoke();
+            if (rect is { } r && r.Width >= MinCropSize && r.Height >= MinCropSize)
+            {
+                var view = ViewBounds;
+                var snapped = RectangleF.FromLTRB(
+                    MathF.Max(view.Left, MathF.Floor(r.Left)),
+                    MathF.Max(view.Top, MathF.Floor(r.Top)),
+                    MathF.Min(view.Right, MathF.Ceiling(r.Right)),
+                    MathF.Min(view.Bottom, MathF.Ceiling(r.Bottom)));
+                if (snapped.Width >= MinCropSize && snapped.Height >= MinCropSize)
+                    OcrRequested?.Invoke(snapped);
+            }
+            return;
+        }
         Changed?.Invoke();
     }
 
@@ -237,6 +277,7 @@ internal sealed class EditorInteraction
             if (PendingCrop is { } crop && HitCropHandle(crop, p) is var ch and >= 0) return HandleGeometry.Cursor(ch);
             return CursorKind.Cross;
         }
+        if (Tool == ToolKind.Ocr) return CursorKind.Cross;
         if (Selected is { } sel && HitHandle(sel, p) is var h and >= 0) return sel.GetHandleCursor(h);
         if (Tool == ToolKind.Text) return HitTestTop(p, onlyText: true) is not null ? CursorKind.Move : CursorKind.Cross;
         if (Tool != ToolKind.Select) return CursorKind.Cross;
@@ -326,6 +367,26 @@ internal sealed class EditorInteraction
 
     private Vector2 ClampToImage(Vector2 p) =>
         _doc is null ? p : new Vector2(Math.Clamp(p.X, 0, _doc.Width), Math.Clamp(p.Y, 0, _doc.Height));
+
+    private RectangleF ViewBounds =>
+        _doc is null ? RectangleF.Empty
+        : _doc.Crop.Rect ?? new RectangleF(0, 0, _doc.Width, _doc.Height);
+
+    private Vector2 ClampToView(Vector2 p)
+    {
+        if (_doc is null) return p;
+        var v = ViewBounds;
+        return new Vector2(Math.Clamp(p.X, v.Left, v.Right), Math.Clamp(p.Y, v.Top, v.Bottom));
+    }
+
+    public bool CancelOcrDrag()
+    {
+        if (_mode != Mode.OcrSelect) return false;
+        _mode = Mode.None;
+        OcrSelection = null;
+        Changed?.Invoke();
+        return true;
+    }
 
     private static RectangleF Normalize(Vector2 a, Vector2 b) =>
         RectangleF.FromLTRB(Math.Min(a.X, b.X), Math.Min(a.Y, b.Y), Math.Max(a.X, b.X), Math.Max(a.Y, b.Y));

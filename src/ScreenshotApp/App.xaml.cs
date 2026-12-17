@@ -71,6 +71,13 @@ public partial class App : Application
             Exit();
             return;
         }
+        if (Environment.GetCommandLineArgs().Contains("--selftest-ocr", StringComparer.OrdinalIgnoreCase))
+        {
+            try { await OcrSelfTest.RunAsync(); }
+            catch (Exception ex) { Log.Error(ex); }
+            Exit();
+            return;
+        }
 #endif
 
         _singleInstance = new Mutex(true, "ScreenshotApp.SingleInstance", out bool isFirst);

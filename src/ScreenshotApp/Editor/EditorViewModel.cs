@@ -1,11 +1,12 @@
 using System.Collections.ObjectModel;
+using System.Drawing;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Microsoft.UI.Dispatching;
 using ScreenshotApp.Capture;
 using ScreenshotApp.Editor.Model;
 using ScreenshotApp.Services;
-using Windows.UI;
+using Color = Windows.UI.Color;
 
 namespace ScreenshotApp.Editor;
 
@@ -49,6 +50,7 @@ internal sealed partial class EditorViewModel : ObservableObject
 
     // What the properties bar shows depends on the active tool (or the selected shape).
     [ObservableProperty] public partial bool IsCropTool { get; set; }
+    [ObservableProperty] public partial bool IsOcrTool { get; set; }
     [ObservableProperty] public partial bool ShowStyle { get; set; } = true;
     [ObservableProperty] public partial bool ShowFill { get; set; } = true;
     [ObservableProperty] public partial bool ShowBlurMode { get; set; }
@@ -61,6 +63,27 @@ internal sealed partial class EditorViewModel : ObservableObject
     public bool IsPixelate => BlurMode == BlurMode.Pixelate;
     public bool IsBlur => BlurMode == BlurMode.Blur;
     public bool IsSolid => BlurMode == BlurMode.Solid;
+
+    public IReadOnlyList<OcrLanguageOption> OcrLanguages { get; }
+    public bool ShowOcrLanguage => OcrLanguages.Count > 2;
+
+    [ObservableProperty] public partial OcrLanguageOption? SelectedOcrLanguage { get; set; }
+
+    partial void OnSelectedOcrLanguageChanged(OcrLanguageOption? value)
+    {
+        if (_initializingOcrLanguage) return;
+        try
+        {
+            _settings.Current.OcrLanguage = value?.Tag ?? "";
+            _settings.Save();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Log.Error(ex);
+        }
+    }
+
+    private bool _initializingOcrLanguage;
 
     private bool _syncingStyle;
 
@@ -88,7 +111,8 @@ internal sealed partial class EditorViewModel : ObservableObject
             : Tool;
 
         IsCropTool = Tool == ToolKind.Crop;
-        ShowStyle = !IsCropTool;
+        IsOcrTool = Tool == ToolKind.Ocr;
+        ShowStyle = !IsCropTool && !IsOcrTool;
         ShowFill = kind == ToolKind.Rectangle;
         ShowBlurMode = kind == ToolKind.Blur;
         bool solidRedaction = kind == ToolKind.Blur && BlurMode == BlurMode.Solid;
@@ -112,6 +136,44 @@ internal sealed partial class EditorViewModel : ObservableObject
     /// <summary>Leaving the Crop tool without applying discards the pending box.</summary>
     [RelayCommand]
     private void CancelCrop() => Tool = ToolKind.Select;
+
+    [RelayCommand]
+    private Task CopyAllTextAsync()
+    {
+        if (SelectedShot is not { } shot) return Task.CompletedTask;
+        var area = shot.Crop.Rect ?? new RectangleF(0, 0, shot.Width, shot.Height);
+        return CopyTextFromRegionAsync(area);
+    }
+
+    public async Task CopyTextFromRegionAsync(RectangleF region)
+    {
+        if (SelectedShot is not { } shot || region.Width < 1 || region.Height < 1) return;
+        try
+        {
+            ShowStatus("Recognizing text…");
+            await shot.EnsureLoadedAsync();
+            var cropped = ImageExporter.Render(shot.Image, shot.Annotations, region);
+            var outcome = await OcrService.RecognizeAsync(cropped, SelectedOcrLanguage?.Tag);
+            if (!outcome.Available)
+            {
+                ShowStatus("No Windows OCR language pack installed");
+                return;
+            }
+            if (string.IsNullOrWhiteSpace(outcome.Text))
+            {
+                ShowStatus("No text found");
+                return;
+            }
+            ClipboardService.CopyText(outcome.Text);
+            int len = outcome.Text.Length;
+            ShowStatus($"Copied text ({len} {(len == 1 ? "character" : "characters")})");
+        }
+        catch (Exception ex)
+        {
+            Log.Error(ex);
+            ShowStatus("OCR failed: " + ex.Message);
+        }
+    }
 
     // Each drawing tool remembers its own width and colour (persisted in settings). Select has none.
     private readonly Dictionary<ToolKind, double> _toolWidths = new();
@@ -300,6 +362,13 @@ internal sealed partial class EditorViewModel : ObservableObject
         _statusTimer.IsRepeating = false;
         _statusTimer.Tick += (_, _) => StatusText = "";
         Interaction.SelectionChanged += OnInteractionSelectionChanged;
+        Interaction.OcrRequested += rect => _ = CopyTextFromRegionAsync(rect);
+        OcrLanguages = OcrService.GetAvailableLanguages();
+        _initializingOcrLanguage = true;
+        SelectedOcrLanguage = OcrLanguages.FirstOrDefault(l =>
+            string.Equals(l.Tag, settings.Current.OcrLanguage, StringComparison.OrdinalIgnoreCase))
+            ?? OcrLanguages.FirstOrDefault();
+        _initializingOcrLanguage = false;
         Shots.CollectionChanged += (_, _) =>
         {
             OnPropertyChanged(nameof(HasShots));
@@ -324,7 +393,7 @@ internal sealed partial class EditorViewModel : ObservableObject
         _thumbTimer.IsRepeating = false;
         _thumbTimer.Tick += (_, _) => FlushThumbnail();
 
-        foreach (var tool in Enum.GetValues<ToolKind>().Where(t => t is not (ToolKind.Select or ToolKind.Crop)))
+        foreach (var tool in Enum.GetValues<ToolKind>().Where(t => t is not (ToolKind.Select or ToolKind.Crop or ToolKind.Ocr)))
         {
             double width = settings.Current.ToolWidths.TryGetValue(tool.ToString(), out double saved)
                 ? Math.Clamp(saved, 1, 40)

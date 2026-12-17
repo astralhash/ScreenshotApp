@@ -111,6 +111,7 @@ public sealed partial class EditorWindow : Window
             var interaction = ViewModel.Interaction;
             bool previewOnly = interaction.Preview is not null
                 || (ViewModel.Tool == ToolKind.Crop && interaction.IsDragging)
+                || ViewModel.Tool == ToolKind.Ocr
                 || (interaction.DragStep && _contentCache is not null && interaction.DraggedId == _cacheLiveFromId);
             if (!previewOnly) _cacheStale = true;
             QueueRedraw();
@@ -781,6 +782,7 @@ public sealed partial class EditorWindow : Window
         }
 
         if (ViewModel.Tool == ToolKind.Crop) DrawCropOverlay(ds, s);
+        else if (ViewModel.Interaction.OcrSelection is { } ocrRect) DrawOcrOverlay(ds, ocrRect, s);
         else if (ViewModel.Interaction.Selected is { } selected) DrawSelection(ds, selected);
     }
 
@@ -957,6 +959,17 @@ public sealed partial class EditorWindow : Window
         float ly = tl.Y > 28 ? tl.Y - 26 : tl.Y + 6;
         ds.FillRoundedRectangle(tl.X, ly, 76, 20, 4, 4, Color.FromArgb(220, 32, 32, 32));
         ds.DrawText(label, tl.X + 8, ly + 2, Colors.White, CropLabelFormat);
+    }
+
+    /// <summary>Selection marquee shown while dragging with the OCR tool.</summary>
+    private void DrawOcrOverlay(CanvasDrawingSession ds, RectangleF rect, float s)
+    {
+        var accent = Color.FromArgb(255, 0, 120, 212);
+        var fill = Color.FromArgb(45, 0, 120, 212);
+        var tl = ToScreen(new Vector2(rect.Left, rect.Top));
+        float rw = rect.Width * s, rh = rect.Height * s;
+        ds.FillRectangle(tl.X, tl.Y, rw, rh, fill);
+        ds.DrawRectangle(tl.X, tl.Y, rw, rh, accent, 1.5f);
     }
 
     private static Vector2 HandlePoint(RectangleF r, int i) => HandleGeometry.Get(r, i);
@@ -1268,6 +1281,7 @@ public sealed partial class EditorWindow : Window
             VirtualKey.N => ToolKind.Step,
             VirtualKey.B => ToolKind.Blur,
             VirtualKey.C => ToolKind.Crop,
+            VirtualKey.O => ToolKind.Ocr,
             _ => null,
         };
         if (tool is { } t)
@@ -1291,6 +1305,20 @@ public sealed partial class EditorWindow : Window
         if (e.Key == VirtualKey.Escape && ViewModel.Tool == ToolKind.Crop)
         {
             ViewModel.CancelCropCommand.Execute(null);
+            e.Handled = true;
+            return true;
+        }
+        if (e.Key == VirtualKey.Escape && ViewModel.Tool == ToolKind.Ocr)
+        {
+            if (ViewModel.Interaction.CancelOcrDrag())
+            {
+                _drawing = false;
+                Host.ReleasePointerCaptures();
+            }
+            else
+            {
+                ViewModel.Tool = ToolKind.Select;
+            }
             e.Handled = true;
             return true;
         }

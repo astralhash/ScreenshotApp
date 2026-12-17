@@ -80,6 +80,9 @@ internal sealed class AppSettings
 
     /// <summary>Last colour per drawing tool as "#AARRGGBB", keyed by tool name. Missing tools use the defaults.</summary>
     public Dictionary<string, string> ToolColors { get; set; } = new();
+
+    /// <summary>Preferred Windows OCR language tag (e.g. "en-US"), or empty for automatic (user profile languages).</summary>
+    public string OcrLanguage { get; set; } = "";
 }
 
 /// <summary>Loads/saves <see cref="AppSettings"/> as JSON in %AppData%\ScreenshotApp.</summary>
